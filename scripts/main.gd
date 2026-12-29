@@ -28,7 +28,9 @@ var size_index := 1
 var message := ""
 
 var menu: Label3D
-var skin := 1
+var guide_on := true
+var sounds: Node3D
+var last_real_butt := Vector3.ZERO
 var menu_open := false
 var menu_index := 0
 var stick_free := true
@@ -57,7 +59,7 @@ func _ready() -> void:
 	_build_environment()
 	var config := ConfigFile.new()
 	if config.load("user://config.cfg") == OK:
-		_apply_skin(clampi(config.get_value("player", "skin", 1), 0, 2))
+		guide_on = config.get_value("player", "guide", true)
 		size_index = clampi(config.get_value("player", "size", 1), 0, SIZES.size() - 1)
 
 	table = PoolTable.new()
@@ -66,6 +68,9 @@ func _ready() -> void:
 	table.position = Vector3(0, 0, -1.6)
 	table.set_physics_process(false)
 	table.knocked.connect(_on_knock)
+	table.pocketed.connect(func(at: Vector3): sounds.play("pocket", at, 1.0))
+	sounds = load("res://scripts/sounds.gd").new()
+	add_child(sounds)
 
 	_build_cue()
 	info = Label3D.new()
@@ -136,10 +141,10 @@ func _controller(tracker: String, pose: StringName) -> XRController3D:
 	return c
 
 func _hand(grip: XRController3D, is_left: bool) -> Node3D:
-	var hand: Node3D = load("res://scripts/hand.gd").new()
-	grip.add_child(hand)
-	hand.setup(grip, is_left)
-	return hand
+	var model: Node3D = load("res://scripts/controller.gd").new()
+	grip.add_child(model)
+	model.setup(is_left)
+	return model
 
 func _session_begun() -> void:
 	OS.request_permission("com.oculus.permission.USE_SCENE")
@@ -187,7 +192,7 @@ func _menu_items() -> Array:
 	items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
 	if mode == Mode.PLACE:
 		items.append(["scan", "Escanear o quarto"])
-	items.append(["skin", "Cor da mao: %s" % left_hand.SKINS[skin][0]])
+	items.append(["guide", "Linha guia: %s" % ("Ligada" if guide_on else "Desligada")])
 	items.append(["update", "Atualizar o jogo" + (" (nova versao!)" if updater.has_update() else "")])
 	return items
 
@@ -220,8 +225,8 @@ func _choose(id: String) -> void:
 		"scan":
 			_set_menu(false)
 			_scan_room()
-		"skin":
-			_apply_skin((skin + 1) % 3)
+		"guide":
+			guide_on = not guide_on
 			_save_choices()
 		"update":
 			_set_menu(false)
@@ -231,14 +236,9 @@ func _choose(id: String) -> void:
 				message = "Procurando atualizacao..."
 				updater.check(true)
 
-func _apply_skin(index: int) -> void:
-	skin = index
-	left_hand.set_skin(index)
-	right_hand.set_skin(index)
-
 func _save_choices() -> void:
 	var config := ConfigFile.new()
-	config.set_value("player", "skin", skin)
+	config.set_value("player", "guide", guide_on)
 	config.set_value("player", "size", size_index)
 	config.save("user://config.cfg")
 
@@ -284,22 +284,6 @@ func _process(delta: float) -> void:
 	else:
 		info.text = message
 		_play(delta)
-	# fazendo o apoio, a mao esquerda ja foi posicionada embaixo do taco
-	if not (bridged and held and mode == Mode.PLAY and not menu_open):
-		_solid_hand(left_hand)
-	_solid_hand(right_hand)
-
-# A luva para em cima da mesa em vez de atravessar.
-func _solid_hand(hand: Node3D) -> void:
-	hand.transform = Transform3D.IDENTITY
-	var lift := 0.0
-	for p in hand.probe_points():
-		var top: float = table.surface_height(p)
-		# so empurra quem veio por cima (mao embaixo da mesa continua embaixo)
-		if top > -INF and p.y < top + 0.012 and p.y > top - 0.20:
-			lift = maxf(lift, top + 0.012 - p.y)
-	if lift > 0.0:
-		hand.global_position += Vector3.UP * lift
 
 func _place(delta: float, rstick: Vector2, lstick: Vector2) -> void:
 	var from := right.global_position
@@ -361,7 +345,6 @@ func _build_cue() -> void:
 
 func _play(delta: float) -> void:
 	held = right.get_float("grip") > 0.5
-	right_hand.holding = held
 	var back := right_grip.global_position
 	var front := left_grip.global_position
 
@@ -370,7 +353,6 @@ func _play(delta: float) -> void:
 		bridged = false
 		locked = false
 		had_tip = false
-		left_hand.bridging = false
 		guide.visible = false
 		var rest := table.to_global(Vector3(table.width / 2 + 0.09, table.height + 0.064, -table.length / 2))
 		cue.visible = true
@@ -385,7 +367,6 @@ func _play(delta: float) -> void:
 			bridged = near.distance_to(front) < BRIDGE_GRAB and back.distance_to(front) > 0.2
 	else:
 		bridged = false
-	left_hand.bridging = bridged
 
 	var dir := forward
 	var grip_back := back
@@ -419,8 +400,11 @@ func _play(delta: float) -> void:
 			if closest.distance_to(ball) < PoolTable.R + TIP_R:
 				_hit(ball, real_dir, last_real_tip)
 				hit = true
+	if had_tip and not hit:
+		table.nudge(real_tip, lifted[1], last_real_tip, last_real_butt, delta)
 	last_tip = tip
 	last_real_tip = real_tip
+	last_real_butt = lifted[1]
 	had_tip = true
 
 	# o taco nao entra nas bolas: a parte que entraria fica encostada na superficie
@@ -429,12 +413,12 @@ func _play(delta: float) -> void:
 	cue.global_position = shown_tip
 	cue.look_at(shown_tip + real_dir, Vector3.UP if absf(real_dir.y) < 0.99 else Vector3.RIGHT)
 
-	if bridged:
-		var spot := Geometry3D.get_closest_point_to_segment(front, shown_tip, shown_tip - real_dir * CUE_LENGTH)
-		left_hand.rest_under_cue(spot, real_dir)
-
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
-	guide.visible = can_shoot and not hit and flat.length() > 0.5
+	var to_ball := ball - real_tip
+	to_ball.y = 0
+	var ahead := to_ball.dot(flat)
+	var side := (to_ball - flat * ahead).length()
+	guide.visible = guide_on and can_shoot and not hit and ahead > 0.0 and ahead < 0.45 and side < PoolTable.R * 1.3
 	if guide.visible:
 		var reach := _guide_length(table.cue_ball().pos, flat)
 		guide.global_position = ball + flat * (PoolTable.R + reach / 2.0)
@@ -443,6 +427,7 @@ func _play(delta: float) -> void:
 
 # Com apoio: a mao da frente nao afunda na mesa e a ponta fica na altura da bola.
 func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
+	front.y += 0.045   # o taco passa por cima do controle
 	var top: float = table.to_global(Vector3(0, table.height, 0)).y
 	front.y = clampf(front.y, top + 0.052, top + 0.085)
 	var dir := (front - back).normalized()
@@ -519,11 +504,13 @@ func _hit(ball: Vector3, dir: Vector3, from: Vector3) -> void:
 	var local := table.global_transform.basis.inverse() * flat
 	var power := clampf(tip_speed * 1.25, 0.1, 6.0)
 	table.strike(Vector2(local.x, local.z).normalized(), power, high, lateral)
+	sounds.play("strike", ball, clampf(power / 3.0, 0.2, 1.0))
 	message = ""
 	right.trigger_haptic_pulse("haptic", 0.0, clampf(power / 4.0, 0.2, 1.0), 0.08, 0.0)
 	if bridged:
 		left.trigger_haptic_pulse("haptic", 0.0, 0.2, 0.05, 0.0)
 
-func _on_knock(strength: float) -> void:
+func _on_knock(strength: float, at: Vector3) -> void:
+	sounds.play("clack", at, strength / 2.5)
 	if held:
 		right.trigger_haptic_pulse("haptic", 0.0, clampf(strength / 6.0, 0.05, 0.4), 0.02, 0.0)

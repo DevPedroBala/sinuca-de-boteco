@@ -22,7 +22,8 @@ class Ball:
 	var node: MeshInstance3D
 	var shadow: MeshInstance3D
 
-signal knocked(strength: float)
+signal knocked(strength: float, at: Vector3)
+signal pocketed(at: Vector3)
 
 var width := 0.90
 var length := 1.80
@@ -383,6 +384,41 @@ func strike(dir: Vector2, speed: float, high: float, lateral: float) -> void:
 	c.roll = dir * speed * high * 2.5
 	c.side = lateral * speed
 
+# O taco empurra as bolas que ele encostar. a-b: taco agora (ponta, cabo); old_a-old_b: antes.
+func nudge(a: Vector3, b: Vector3, old_a: Vector3, old_b: Vector3, delta: float) -> void:
+	var along := (b - a).normalized()
+	for ball in balls:
+		if not ball.active:
+			continue
+		var centre := ball_world(ball)
+		var spot := Geometry3D.get_closest_point_to_segment(centre, a, b)
+		var overlap := R + 0.008 - spot.distance_to(centre)
+		if overlap <= 0.0:
+			continue
+		var s := spot.distance_to(a) / maxf(a.distance_to(b), 0.001)
+		var speed := (spot - old_a.lerp(old_b, s)) / maxf(delta, 0.001)
+		if speed.length() > 8.0:
+			continue
+		# na branca, a batida de ponta e tratada pela tacada; aqui so o esbarrao de lado
+		if ball.number == 0:
+			speed -= along * speed.dot(along)
+			if speed.length() < 0.05:
+				continue
+		var away := global_transform.basis.inverse() * (centre - spot)
+		var n := Vector2(away.x, away.z)
+		if n.length() < 0.0001:
+			var v := global_transform.basis.inverse() * speed
+			n = Vector2(v.x, v.z)
+		n = n.normalized()
+		var local := global_transform.basis.inverse() * speed
+		var push := Vector2(local.x, local.z).dot(n) - ball.vel.dot(n)
+		ball.pos += n * minf(overlap, 0.01)
+		if push > 0.02:
+			ball.vel += n * minf(push * 1.2, 4.0)
+			ball.roll = Vector2.ZERO
+			if push > 0.1:
+				knocked.emit(push, centre)
+
 func _physics_process(delta: float) -> void:
 	if balls.is_empty():
 		return
@@ -455,14 +491,15 @@ func _collide(a: Ball, b: Ball) -> void:
 	var j := rel * (1.0 + 0.95) / 2.0
 	a.vel -= n * j
 	b.vel += n * j
-	if rel > 0.15:
-		knocked.emit(rel)
+	if rel > 0.05:
+		knocked.emit(rel, ball_world(a))
 
 func _edges(b: Ball) -> void:
 	for p in _pockets():
 		if b.pos.distance_to(p) < POCKET:
 			b.active = false
 			b.sink = 0.0
+			pocketed.emit(ball_world(b))
 			b.pocket = p
 			b.vel = Vector2.ZERO
 			b.roll = Vector2.ZERO
