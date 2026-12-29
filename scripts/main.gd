@@ -27,12 +27,18 @@ var mode := Mode.PLACE
 var size_index := 1
 var message := ""
 
+var menu: Label3D
+var menu_open := false
+var menu_index := 0
+var stick_free := true
+
 var held := false              # taco na mao direita (grip)
 var bridged := false           # mao esquerda apoiando (grip)
 var locked := false            # gatilho: taco so vai para frente e para tras
 var lock_dir := Vector3.FORWARD
 var lock_back := Vector3.ZERO
 var last_tip := Vector3.ZERO
+var last_real_tip := Vector3.ZERO   # ponta que aparece na tela, usada na colisao
 var had_tip := false
 var tip_speed := 0.0
 
@@ -64,6 +70,14 @@ func _ready() -> void:
 	info.no_depth_test = true
 	info.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(info)
+	menu = Label3D.new()
+	menu.pixel_size = 0.001
+	menu.font_size = 44
+	menu.outline_size = 16
+	menu.no_depth_test = true
+	menu.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	menu.visible = false
+	add_child(menu)
 
 	updater = load("res://scripts/updater.gd").new()
 	add_child(updater)
@@ -149,25 +163,76 @@ func _scan_done(success: bool) -> void:
 
 func _button(action: String, tracker: String) -> void:
 	var is_right := tracker == "right_hand"
+	# so o botao MENU (tres tracinhos) abre opcoes; X, Y e B nao fazem nada no jogo
 	if action == "menu_button":
-		updater.download()
-	elif mode == Mode.PLACE:
-		if is_right and action == "trigger_click":
-			mode = Mode.PLAY
-			table.set_physics_process(true)
-			_show_room(false)
-		elif not is_right and action == "ax_button":
+		_set_menu(not menu_open)
+	elif menu_open:
+		if is_right and (action == "trigger_click" or action == "ax_button"):
+			_choose(_menu_items()[menu_index][0])
+	elif mode == Mode.PLACE and is_right and action == "trigger_click":
+		mode = Mode.PLAY
+		table.set_physics_process(true)
+		_show_room(false)
+
+func _menu_items() -> Array:
+	var items := [["back", "Voltar ao jogo"]]
+	if mode == Mode.PLAY:
+		items.append(["rack", "Arrumar as bolas"])
+		items.append(["move", "Mudar a mesa de lugar"])
+	else:
+		items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
+		items.append(["scan", "Escanear o quarto"])
+	items.append(["update", "Atualizar o jogo" + (" (nova versao!)" if updater.has_update() else "")])
+	return items
+
+func _set_menu(open: bool) -> void:
+	menu_open = open
+	menu_index = 0
+	menu.visible = open
+	table.set_physics_process(not open and mode == Mode.PLAY)
+	if open:
+		# aparece na frente do jogador e fica parado
+		var forward := -camera.global_transform.basis.z
+		forward.y = 0
+		menu.global_position = camera.global_position + forward.normalized() * 1.0 + Vector3(0, -0.1, 0)
+
+func _choose(id: String) -> void:
+	match id:
+		"back":
+			_set_menu(false)
+		"rack":
+			table.rack()
+			_set_menu(false)
+		"move":
+			mode = Mode.PLACE
+			_show_room(true)
+			_set_menu(false)
+		"size":
 			size_index = (size_index + 1) % SIZES.size()
 			_apply_size()
-		elif not is_right and action == "by_button":
+		"scan":
+			_set_menu(false)
 			_scan_room()
-	else:
-		if not is_right and action == "by_button":
-			mode = Mode.PLACE
-			table.set_physics_process(false)
-			_show_room(true)
-		elif is_right and action == "by_button":
-			table.rack()
+		"update":
+			_set_menu(false)
+			if updater.has_update():
+				updater.download()
+			else:
+				message = "Procurando atualizacao..."
+				updater.check(true)
+
+func _update_menu() -> void:
+	var y := right.get_vector2("primary").y
+	var items := _menu_items()
+	if absf(y) < 0.3:
+		stick_free = true
+	elif stick_free and absf(y) > 0.6:
+		stick_free = false
+		menu_index = posmod(menu_index - int(signf(y)), items.size())
+	var text := "MENU  (versao %d)\n\n" % updater.build
+	for i in items.size():
+		text += ("> %s <\n" if i == menu_index else "%s\n") % items[i][1]
+	menu.text = text + "\nAnalogico direito: escolher\nGatilho direito: confirmar"
 
 func _apply_size() -> void:
 	table.setup(SIZES[size_index][1], SIZES[size_index][2])
@@ -181,14 +246,20 @@ func _process(delta: float) -> void:
 	forward.y = 0
 	forward = forward.normalized()
 	info.global_position = camera.global_position + forward * 1.3 + Vector3(0, -0.15, 0)
-	if mode == Mode.PLACE:
+	info.visible = not menu_open
+	if menu_open:
+		had_tip = false
+		locked = false
+		guide.visible = false
+		_update_menu()
+	elif mode == Mode.PLACE:
 		held = false
 		bridged = false
 		cue.visible = false
 		guide.visible = false
 		_place(delta, right.get_vector2("primary"), left.get_vector2("primary"))
 		var warn := "\n!! A mesa esta batendo em algo !!" if _blocked() else ""
-		info.text = "POSICIONAR (mesa %s)\nAponte para o chao com o controle direito\nAnalogico direito: girar | esquerdo: altura\nX: tamanho | Y: escanear o quarto\nGatilho direito: confirmar\n%s%s" % [SIZES[size_index][0], message, warn]
+		info.text = "POSICIONAR (mesa %s)\nAponte para o chao com o controle direito\nAnalogico direito: girar | esquerdo: altura\nBotao MENU: tamanho e escaneamento\nGatilho direito: confirmar\n%s%s" % [SIZES[size_index][0], message, warn]
 	else:
 		info.text = message
 		_play(delta)
@@ -296,7 +367,7 @@ func _play(delta: float) -> void:
 	var dir := forward
 	var grip_back := back
 	if bridged and back.distance_to(front) > 0.1:
-		dir = (front - back).normalized()
+		dir = _bridge_direction(back, front)
 
 	var want_lock := right.get_float("trigger") > 0.6
 	if want_lock and not locked:
@@ -312,28 +383,28 @@ func _play(delta: float) -> void:
 	var tip := grip_back + dir * TIP_REACH
 	var can_shoot := not table.moving()
 	var ball: Vector3 = table.ball_world(table.cue_ball())
+	# pose do taco ja sem atravessar a mesa: e a mesma na tela e na tacada
+	var lifted := _lift_over_table(tip, tip - dir * CUE_LENGTH)
+	var real_tip: Vector3 = lifted[0]
+	var real_dir: Vector3 = (real_tip - lifted[1]).normalized()
 	var hit := false
 	if can_shoot and had_tip:
 		var speed := (tip - last_tip).dot(dir) / maxf(delta, 0.001)
 		tip_speed = lerpf(tip_speed, speed, 0.6)
-		if speed > 0.05 and last_tip.distance_to(ball) >= PoolTable.R:
-			var closest := Geometry3D.get_closest_point_to_segment(ball, last_tip, tip)
+		if speed > 0.05 and last_real_tip.distance_to(ball) >= PoolTable.R:
+			var closest := Geometry3D.get_closest_point_to_segment(ball, last_real_tip, real_tip)
 			if closest.distance_to(ball) < PoolTable.R + TIP_R:
-				_hit(ball, dir, last_tip)
+				_hit(ball, real_dir, last_real_tip)
 				hit = true
 	last_tip = tip
+	last_real_tip = real_tip
 	had_tip = true
 
 	# o taco nao entra nas bolas: a parte que entraria fica encostada na superficie
-	var shown_tip := _stop_at_balls(grip_back, tip)
-	# nem na mesa: se o taco entraria na borda ou no pano, ele sobe
-	var butt := shown_tip - dir * CUE_LENGTH
-	var lifted := _lift_over_table(shown_tip, butt)
-	shown_tip = lifted[0]
-	var shown_dir: Vector3 = (shown_tip - lifted[1]).normalized()
+	var shown_tip := _stop_at_balls(lifted[1], real_tip)
 	cue.visible = true
 	cue.global_position = shown_tip
-	cue.look_at(shown_tip + shown_dir, Vector3.UP if absf(shown_dir.y) < 0.99 else Vector3.RIGHT)
+	cue.look_at(shown_tip + real_dir, Vector3.UP if absf(real_dir.y) < 0.99 else Vector3.RIGHT)
 
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
 	guide.visible = can_shoot and not hit and flat.length() > 0.5
@@ -342,6 +413,15 @@ func _play(delta: float) -> void:
 		guide.global_position = ball + flat * (PoolTable.R + reach / 2.0)
 		guide.look_at(guide.global_position + flat, Vector3.UP)
 		guide.scale = Vector3(1, 1, reach)
+
+# Com apoio: a mao da frente nao afunda na mesa e a ponta fica na altura da bola.
+func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
+	var top: float = table.to_global(Vector3(0, table.height, 0)).y
+	front.y = clampf(front.y, top + 0.035, top + 0.075)
+	var dir := (front - back).normalized()
+	var tip := back + dir * TIP_REACH
+	tip.y = clampf(tip.y, top + 0.012, top + 0.044)
+	return (tip - back).normalized()
 
 # Ate onde a linha de mira vai antes de tocar em uma bola ou na tabela.
 func _guide_length(from: Vector2, flat: Vector3) -> float:
@@ -396,7 +476,7 @@ func _lift_over_table(tip: Vector3, butt: Vector3) -> Array:
 					worst_s = s
 		if worst <= 0.0:
 			break
-		if worst_s < 0.5:
+		if worst_s < 0.12:
 			tip.y += worst / (1.0 - worst_s * 0.5)
 		else:
 			butt.y += worst / worst_s

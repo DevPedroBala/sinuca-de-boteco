@@ -19,14 +19,13 @@ e cole o conteudo desse arquivo.
 3. No Quest: Biblioteca > filtro "Fontes desconhecidas" > Sinuca de Boteco.
 
 ## Controles
-- Posicionar: apontar direito = lugar; analogico direito = girar; analogico esquerdo = altura;
-  X = tamanho; Y = escanear o quarto; gatilho direito = confirmar.
-- Jogar: segure o GRIP direito para pegar o taco (solto, ele fica na borda direita da mesa).
-- Apoio: leve a mao esquerda ate o taco e segure o GRIP esquerdo. Gatilho direito trava a mira.
-- B = arrumar as bolas; Y = reposicionar; MENU = baixar atualizacao.
+- Posicionar: apontar direito = lugar; analogico direito = girar; analogico esquerdo = altura; gatilho direito = confirmar.
+- Jogar: GRIP direito pega o taco; GRIP esquerdo perto do taco faz o apoio e a mira.
+  SEGURE o gatilho direito, puxe o taco para tras e empurre.
+- MENU (tres tracinhos, controle esquerdo): arrumar bolas, mover mesa, tamanho, escanear e atualizar.
 
 ## Atualizacao
-Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; aperte MENU e confirme.
+Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; abra o MENU, escolha Atualizar e confirme.
 (A instalacao de dentro do jogo ainda precisa ser testada no Quest.)
 
 ## Aviso
