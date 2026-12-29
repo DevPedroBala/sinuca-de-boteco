@@ -21,8 +21,9 @@ e cole o conteudo desse arquivo.
 ## Controles
 - Posicionar: apontar direito = lugar; analogico direito = girar; analogico esquerdo = altura;
   X = tamanho; Y = escanear o quarto; gatilho direito = confirmar.
-- Jogar: mao direita no cabo, esquerda no apoio. SEGURE o gatilho direito para travar a mira e tacar.
-  B = arrumar as bolas; Y = reposicionar; MENU = baixar atualizacao.
+- Jogar: segure o GRIP direito para pegar o taco (solto, ele fica na borda direita da mesa).
+- Apoio: leve a mao esquerda ate o taco e segure o GRIP esquerdo. Gatilho direito trava a mira.
+- B = arrumar as bolas; Y = reposicionar; MENU = baixar atualizacao.
 
 ## Atualizacao
 Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; aperte MENU e confirme.
@@ -31,3 +32,5 @@ Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; aperte MENU
 ## Aviso
 A chave em `android_key/` fica publica no repositorio. Serve para testes; antes de distribuir o jogo,
 troque por uma chave secreta.
+
+Luvas: modelo CC0 do projeto Godot XR Tools (ver assets/hand/License.md).

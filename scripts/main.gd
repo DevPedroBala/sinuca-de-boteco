@@ -3,13 +3,20 @@ extends Node3D
 enum Mode { PLACE, PLAY }
 
 const SIZES := [["Pequena", 0.70, 1.40], ["Boteco", 0.90, 1.80], ["Grande", 1.12, 2.24]]
-const TIP_REACH := 1.20
+const CUE_LENGTH := 1.40
+const TIP_REACH := 1.10        # da mao direita ate a ponta, segurando com uma mao
+const BRIDGE_GRAB := 0.14      # distancia para a mao esquerda pegar o apoio
+const TIP_R := 0.007
 
 var xr: XRInterface
 var origin: XROrigin3D
 var camera: XRCamera3D
 var left: XRController3D
 var right: XRController3D
+var left_grip: XRController3D
+var right_grip: XRController3D
+var left_hand: Node3D
+var right_hand: Node3D
 var table: PoolTable
 var cue: Node3D
 var guide: MeshInstance3D
@@ -19,12 +26,14 @@ var scene_manager: Node
 var mode := Mode.PLACE
 var size_index := 1
 var message := ""
-var placed := false
 
-var locked := false
+var held := false              # taco na mao direita (grip)
+var bridged := false           # mao esquerda apoiando (grip)
+var locked := false            # gatilho: taco so vai para frente e para tras
 var lock_dir := Vector3.FORWARD
-var lock_right := Vector3.ZERO
+var lock_back := Vector3.ZERO
 var last_tip := Vector3.ZERO
+var had_tip := false
 var tip_speed := 0.0
 
 func _ready() -> void:
@@ -32,35 +41,20 @@ func _ready() -> void:
 	add_child(origin)
 	camera = XRCamera3D.new()
 	origin.add_child(camera)
-	left = _controller("left_hand")
-	right = _controller("right_hand")
-	for pair in [[left, true], [right, false]]:
-		var grip := XRController3D.new()
-		grip.tracker = pair[0].tracker
-		grip.pose = &"grip"
-		origin.add_child(grip)
-		var hand: Node3D = load("res://scripts/hand.gd").new()
-		grip.add_child(hand)
-		hand.setup(pair[0], pair[1])
-
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0, 0, 0, 0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color.WHITE
-	env.ambient_light_energy = 0.6
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-65, 30, 0)
-	add_child(sun)
+	left = _controller("left_hand", &"aim")
+	right = _controller("right_hand", &"aim")
+	left_grip = _controller("left_hand", &"grip")
+	right_grip = _controller("right_hand", &"grip")
+	left_hand = _hand(left_grip, true)
+	right_hand = _hand(right_grip, false)
+	_build_environment()
 
 	table = PoolTable.new()
 	add_child(table)
 	_apply_size()
 	table.position = Vector3(0, 0, -1.6)
 	table.set_physics_process(false)
+	table.knocked.connect(_on_knock)
 
 	_build_cue()
 	info = Label3D.new()
@@ -84,13 +78,49 @@ func _ready() -> void:
 		xr.environment_blend_mode = XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND
 		xr.connect("session_begun", _session_begun)
 
-func _controller(tracker: String) -> XRController3D:
+func _build_environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0, 0, 0, 0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.9, 0.92, 0.95)
+	env.ambient_light_energy = 0.55
+	# ceu usado so nos reflexos (bolas e madeira)
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.85, 0.88, 0.95)
+	sky_mat.sky_horizon_color = Color(0.55, 0.52, 0.48)
+	sky_mat.ground_horizon_color = Color(0.35, 0.30, 0.26)
+	sky_mat.ground_bottom_color = Color(0.12, 0.10, 0.09)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-62, 35, 0)
+	sun.light_energy = 0.9
+	add_child(sun)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-40, -140, 0)
+	fill.light_energy = 0.3
+	add_child(fill)
+
+func _controller(tracker: String, pose: StringName) -> XRController3D:
 	var c := XRController3D.new()
 	c.tracker = tracker
-	c.pose = &"aim"
-	c.button_pressed.connect(_button.bind(tracker))
+	c.pose = pose
+	if pose == &"aim":
+		c.button_pressed.connect(_button.bind(tracker))
 	origin.add_child(c)
 	return c
+
+func _hand(grip: XRController3D, is_left: bool) -> Node3D:
+	var hand: Node3D = load("res://scripts/hand.gd").new()
+	grip.add_child(hand)
+	hand.setup(grip, is_left)
+	return hand
 
 func _session_begun() -> void:
 	OS.request_permission("com.oculus.permission.USE_SCENE")
@@ -123,7 +153,6 @@ func _button(action: String, tracker: String) -> void:
 		updater.download()
 	elif mode == Mode.PLACE:
 		if is_right and action == "trigger_click":
-			placed = true
 			mode = Mode.PLAY
 			table.set_physics_process(true)
 			_show_room(false)
@@ -152,17 +181,31 @@ func _process(delta: float) -> void:
 	forward.y = 0
 	forward = forward.normalized()
 	info.global_position = camera.global_position + forward * 1.3 + Vector3(0, -0.15, 0)
-	var rstick := right.get_vector2("primary")
-	var lstick := left.get_vector2("primary")
 	if mode == Mode.PLACE:
+		held = false
+		bridged = false
 		cue.visible = false
 		guide.visible = false
-		_place(delta, rstick, lstick)
+		_place(delta, right.get_vector2("primary"), left.get_vector2("primary"))
 		var warn := "\n!! A mesa esta batendo em algo !!" if _blocked() else ""
 		info.text = "POSICIONAR (mesa %s)\nAponte para o chao com o controle direito\nAnalogico direito: girar | esquerdo: altura\nX: tamanho | Y: escanear o quarto\nGatilho direito: confirmar\n%s%s" % [SIZES[size_index][0], message, warn]
 	else:
-		info.text = message if message != "" else ""
+		info.text = message
 		_play(delta)
+	_solid_hand(left_hand)
+	_solid_hand(right_hand)
+
+# A luva para em cima da mesa em vez de atravessar.
+func _solid_hand(hand: Node3D) -> void:
+	hand.position = Vector3.ZERO
+	var lift := 0.0
+	for p in hand.probe_points():
+		var top: float = table.surface_height(p)
+		# so empurra quem veio por cima (mao embaixo da mesa continua embaixo)
+		if top > -INF and p.y < top + 0.012 and p.y > top - 0.20:
+			lift = maxf(lift, top + 0.012 - p.y)
+	if lift > 0.0:
+		hand.global_position += Vector3.UP * lift
 
 func _place(delta: float, rstick: Vector2, lstick: Vector2) -> void:
 	var from := right.global_position
@@ -179,7 +222,7 @@ func _place(delta: float, rstick: Vector2, lstick: Vector2) -> void:
 
 func _blocked() -> bool:
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(table.width + 0.24, 0.8, table.length + 0.24)
+	shape.size = Vector3(table.width + 0.27, 0.8, table.length + 0.27)
 	var q := PhysicsShapeQueryParameters3D.new()
 	q.shape = shape
 	q.transform = table.global_transform.translated(Vector3(0, 0.5, 0))
@@ -188,22 +231,28 @@ func _blocked() -> bool:
 func _build_cue() -> void:
 	cue = Node3D.new()
 	add_child(cue)
-	# pedacos: cabo, haste, ponteira, giz. O eixo -Z aponta para a ponta.
-	var parts := [[0.016, 0.45, 1.175, Color(0.12, 0.05, 0.02)], [0.010, 0.93, 0.485, Color(0.80, 0.62, 0.36)],
-		[0.0068, 0.02, 0.012, Color(0.95, 0.93, 0.85)], [0.0068, 0.006, 0.0, Color(0.15, 0.35, 0.75)]]
+	# [raio ponta, raio cabo, comprimento, centro, cor, aspereza]. +Z vai da ponta para o cabo.
+	var parts := [
+		[0.0062, 0.0062, 0.008, 0.004, Color(0.10, 0.30, 0.70), 0.9],
+		[0.0064, 0.0066, 0.022, 0.019, Color(0.95, 0.93, 0.85), 0.3],
+		[0.0066, 0.0110, 0.800, 0.430, Color(0.82, 0.65, 0.40), 0.25],
+		[0.0112, 0.0114, 0.014, 0.837, Color(0.80, 0.62, 0.28), 0.2],
+		[0.0110, 0.0130, 0.256, 0.972, Color(0.16, 0.05, 0.02), 0.15],
+		[0.0134, 0.0142, 0.240, 1.220, Color(0.04, 0.04, 0.045), 0.85],
+		[0.0142, 0.0152, 0.060, 1.370, Color(0.16, 0.05, 0.02), 0.15]]
 	for p in parts:
 		var mi := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = p[0]
 		cyl.bottom_radius = p[0]
-		cyl.height = p[1]
+		cyl.top_radius = p[1]
+		cyl.height = p[2]
 		mi.mesh = cyl
 		var m := StandardMaterial3D.new()
-		m.albedo_color = p[3]
-		m.roughness = 0.35
+		m.albedo_color = p[4]
+		m.roughness = p[5]
 		mi.material_override = m
 		mi.rotation.x = PI / 2
-		mi.position.z = p[2]
+		mi.position.z = p[3]
 		cue.add_child(mi)
 	guide = MeshInstance3D.new()
 	var line := BoxMesh.new()
@@ -211,50 +260,150 @@ func _build_cue() -> void:
 	guide.mesh = line
 	var gm := StandardMaterial3D.new()
 	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm.albedo_color = Color.WHITE
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.albedo_color = Color(1, 1, 1, 0.55)
 	guide.material_override = gm
 	add_child(guide)
 
 func _play(delta: float) -> void:
-	var back := right.global_position
-	var front := left.global_position
-	if back.distance_to(front) < 0.1:
+	held = right.get_float("grip") > 0.5
+	right_hand.holding = held
+	var back := right_grip.global_position
+	var front := left_grip.global_position
+
+	if not held:
+		# taco solto: fica deitado em cima da borda direita da mesa
+		bridged = false
+		locked = false
+		had_tip = false
+		left_hand.bridging = false
+		guide.visible = false
+		var rest := table.to_global(Vector3(table.width / 2 + 0.09, table.height + 0.064, -0.70))
+		cue.visible = true
+		cue.global_transform = Transform3D(table.global_transform.basis, rest)
 		return
+
+	# apoio: grip esquerdo perto da haste do taco
+	var forward := -right.global_transform.basis.z
+	if left.get_float("grip") > 0.5:
+		if not bridged:
+			var near := Geometry3D.get_closest_point_to_segment(front, back, back + forward * TIP_REACH)
+			bridged = near.distance_to(front) < BRIDGE_GRAB and back.distance_to(front) > 0.2
+	else:
+		bridged = false
+	left_hand.bridging = bridged
+
+	var dir := forward
+	var grip_back := back
+	if bridged and back.distance_to(front) > 0.1:
+		dir = (front - back).normalized()
+
 	var want_lock := right.get_float("trigger") > 0.6
-	var dir := (front - back).normalized()
-	var tip := back + dir * TIP_REACH
 	if want_lock and not locked:
 		lock_dir = dir
-		lock_right = back
-		last_tip = tip
+		lock_back = back
+		had_tip = false
 		tip_speed = 0.0
 	locked = want_lock
 	if locked:
-		# com o gatilho apertado o taco so anda para frente e para tras
 		dir = lock_dir
-		tip = lock_right + dir * (TIP_REACH + (back - lock_right).dot(dir))
-	cue.visible = true
-	cue.global_position = tip
-	cue.look_at(tip + dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
+		grip_back = lock_back + dir * (back - lock_back).dot(dir)
 
+	var tip := grip_back + dir * TIP_REACH
 	var can_shoot := not table.moving()
 	var ball: Vector3 = table.ball_world(table.cue_ball())
-	var flat := Vector3(dir.x, 0, dir.z).normalized()
-	guide.visible = can_shoot
-	if can_shoot:
-		guide.global_position = ball + flat * 0.28
-		guide.look_at(guide.global_position + flat, Vector3.UP)
-		guide.scale.z = 0.5
-
-	var speed := (tip - last_tip).dot(dir) / maxf(delta, 0.001)
-	tip_speed = lerpf(tip_speed, speed, 0.6)
-	if can_shoot and locked and speed > 0.05:
-		var closest := Geometry3D.get_closest_point_to_segment(ball, last_tip, tip)
-		if closest.distance_to(ball) < PoolTable.R + 0.007 and last_tip.distance_to(ball) >= PoolTable.R:
-			_hit(ball, dir, flat, last_tip)
+	var hit := false
+	if can_shoot and had_tip:
+		var speed := (tip - last_tip).dot(dir) / maxf(delta, 0.001)
+		tip_speed = lerpf(tip_speed, speed, 0.6)
+		if speed > 0.05 and last_tip.distance_to(ball) >= PoolTable.R:
+			var closest := Geometry3D.get_closest_point_to_segment(ball, last_tip, tip)
+			if closest.distance_to(ball) < PoolTable.R + TIP_R:
+				_hit(ball, dir, last_tip)
+				hit = true
 	last_tip = tip
+	had_tip = true
 
-func _hit(ball: Vector3, dir: Vector3, flat: Vector3, from: Vector3) -> void:
+	# o taco nao entra nas bolas: a parte que entraria fica encostada na superficie
+	var shown_tip := _stop_at_balls(grip_back, tip)
+	# nem na mesa: se o taco entraria na borda ou no pano, ele sobe
+	var butt := shown_tip - dir * CUE_LENGTH
+	var lifted := _lift_over_table(shown_tip, butt)
+	shown_tip = lifted[0]
+	var shown_dir: Vector3 = (shown_tip - lifted[1]).normalized()
+	cue.visible = true
+	cue.global_position = shown_tip
+	cue.look_at(shown_tip + shown_dir, Vector3.UP if absf(shown_dir.y) < 0.99 else Vector3.RIGHT)
+
+	var flat := Vector3(dir.x, 0, dir.z).normalized()
+	guide.visible = can_shoot and not hit and flat.length() > 0.5
+	if guide.visible:
+		var reach := _guide_length(table.cue_ball().pos, flat)
+		guide.global_position = ball + flat * (PoolTable.R + reach / 2.0)
+		guide.look_at(guide.global_position + flat, Vector3.UP)
+		guide.scale = Vector3(1, 1, reach)
+
+# Ate onde a linha de mira vai antes de tocar em uma bola ou na tabela.
+func _guide_length(from: Vector2, flat: Vector3) -> float:
+	var local := table.global_transform.basis.inverse() * flat
+	var d := Vector2(local.x, local.z).normalized()
+	var reach := 0.0
+	while reach < 2.5:
+		var p := from + d * (reach + 0.02)
+		if absf(p.x) > table.width / 2 - PoolTable.R or absf(p.y) > table.length / 2 - PoolTable.R:
+			break
+		var touching := false
+		for b in table.balls:
+			if b.number != 0 and b.active and b.pos.distance_to(p) < PoolTable.R * 2:
+				touching = true
+		if touching:
+			break
+		reach += 0.02
+	return maxf(reach, 0.02)
+
+func _stop_at_balls(back: Vector3, tip: Vector3) -> Vector3:
+	var along := tip - back
+	var total := along.length()
+	var dir := along / total
+	var reach := total
+	for b in table.balls:
+		if not b.active:
+			continue
+		var centre: Vector3 = table.ball_world(b)
+		var t := (centre - back).dot(dir)
+		var off := (back + dir * t).distance_to(centre)
+		var r := PoolTable.R + TIP_R
+		if off >= r:
+			continue
+		var enter := t - sqrt(r * r - off * off)
+		if enter > 0.3 and enter < reach:
+			reach = enter
+	return back + dir * reach
+
+# Devolve [ponta, cabo] sem atravessar o pano nem a borda.
+func _lift_over_table(tip: Vector3, butt: Vector3) -> Array:
+	for i in 3:
+		var worst := 0.0
+		var worst_s := 0.0
+		for k in 29:
+			var s := k / 28.0
+			var p := tip.lerp(butt, s)
+			var top: float = table.surface_height(p)
+			if top > -INF and p.y > top - 0.20:
+				var sink := top + 0.010 - p.y
+				if sink > worst:
+					worst = sink
+					worst_s = s
+		if worst <= 0.0:
+			break
+		if worst_s < 0.5:
+			tip.y += worst / (1.0 - worst_s * 0.5)
+		else:
+			butt.y += worst / worst_s
+	return [tip, butt]
+
+func _hit(ball: Vector3, dir: Vector3, from: Vector3) -> void:
+	var flat := Vector3(dir.x, 0, dir.z).normalized()
 	var rel := from - ball
 	var off := rel - dir * rel.dot(dir)
 	var side_axis := dir.cross(Vector3.UP).normalized()
@@ -265,4 +414,9 @@ func _hit(ball: Vector3, dir: Vector3, flat: Vector3, from: Vector3) -> void:
 	table.strike(Vector2(local.x, local.z).normalized(), power, high, lateral)
 	message = ""
 	right.trigger_haptic_pulse("haptic", 0.0, clampf(power / 4.0, 0.2, 1.0), 0.08, 0.0)
-	left.trigger_haptic_pulse("haptic", 0.0, 0.2, 0.05, 0.0)
+	if bridged:
+		left.trigger_haptic_pulse("haptic", 0.0, 0.2, 0.05, 0.0)
+
+func _on_knock(strength: float) -> void:
+	if held:
+		right.trigger_haptic_pulse("haptic", 0.0, clampf(strength / 6.0, 0.05, 0.4), 0.02, 0.0)
