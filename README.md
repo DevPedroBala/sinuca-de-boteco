@@ -22,7 +22,7 @@ e cole o conteudo desse arquivo.
 - Posicionar: apontar direito = lugar; analogico direito = girar; analogico esquerdo = altura; gatilho direito = confirmar.
 - Jogar: GRIP direito pega o taco; GRIP esquerdo perto do taco faz o apoio e a mira.
   SEGURE o gatilho direito, puxe o taco para tras e empurre.
-- MENU (tres tracinhos, controle esquerdo): arrumar bolas, mover mesa, tamanho, escanear e atualizar.
+- MENU (tres tracinhos, controle esquerdo): arrumar bolas, mover mesa, tamanho, escanear, cor da mao e atualizar.
 
 ## Atualizacao
 Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; abra o MENU, escolha Atualizar e confirme.
@@ -32,4 +32,4 @@ Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; abra o MENU
 A chave em `android_key/` fica publica no repositorio. Serve para testes; antes de distribuir o jogo,
 troque por uma chave secreta.
 
-Luvas: modelo CC0 do projeto Godot XR Tools (ver assets/hand/License.md).
+Maos: modelo CC0 do projeto Godot XR Tools (ver assets/hand/License.md).

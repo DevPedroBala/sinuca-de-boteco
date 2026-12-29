@@ -28,6 +28,7 @@ var size_index := 1
 var message := ""
 
 var menu: Label3D
+var skin := 1
 var menu_open := false
 var menu_index := 0
 var stick_free := true
@@ -54,6 +55,9 @@ func _ready() -> void:
 	left_hand = _hand(left_grip, true)
 	right_hand = _hand(right_grip, false)
 	_build_environment()
+	var config := ConfigFile.new()
+	if config.load("user://config.cfg") == OK:
+		_apply_skin(clampi(config.get_value("player", "skin", 1), 0, 2))
 
 	table = PoolTable.new()
 	add_child(table)
@@ -182,6 +186,7 @@ func _menu_items() -> Array:
 	else:
 		items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
 		items.append(["scan", "Escanear o quarto"])
+	items.append(["skin", "Cor da mao: %s" % left_hand.SKINS[skin][0]])
 	items.append(["update", "Atualizar o jogo" + (" (nova versao!)" if updater.has_update() else "")])
 	return items
 
@@ -213,6 +218,11 @@ func _choose(id: String) -> void:
 		"scan":
 			_set_menu(false)
 			_scan_room()
+		"skin":
+			_apply_skin((skin + 1) % 3)
+			var config := ConfigFile.new()
+			config.set_value("player", "skin", skin)
+			config.save("user://config.cfg")
 		"update":
 			_set_menu(false)
 			if updater.has_update():
@@ -220,6 +230,11 @@ func _choose(id: String) -> void:
 			else:
 				message = "Procurando atualizacao..."
 				updater.check(true)
+
+func _apply_skin(index: int) -> void:
+	skin = index
+	left_hand.set_skin(index)
+	right_hand.set_skin(index)
 
 func _update_menu() -> void:
 	var y := right.get_vector2("primary").y

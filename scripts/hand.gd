@@ -1,5 +1,5 @@
 extends Node3D
-# Luva 3D (modelo CC0 de assets/hand) com dedos animados pelos botoes.
+# Mao 3D realista (modelo CC0 de assets/hand) com dedos animados pelos botoes.
 
 const GRIP_ROT := -PI / 4
 
@@ -13,21 +13,13 @@ var tag := "L"
 func setup(c: XRController3D, is_left: bool) -> void:
 	controller = c
 	tag = "L" if is_left else "R"
-	var model: Node3D = load("res://assets/hand/Hand_Glove_%s.gltf" % tag).instantiate()
+	var model: Node3D = load("res://assets/hand/Hand_Nails_%s.gltf" % tag).instantiate()
 	var rot := Basis(Vector3.RIGHT, GRIP_ROT)
 	model.transform = Transform3D(rot, rot * Vector3(-0.01 if is_left else 0.01, 0.0, 0.05))
 	add_child(model)
 	skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = load("res://assets/hand/labglove_baseColor.png")
-	mat.albedo_color = Color(0.30, 0.31, 0.34)   # luva de sinuca grafite
-	mat.normal_enabled = true
-	mat.normal_texture = load("res://assets/hand/glove_normal.png")
-	mat.normal_scale = 0.3
-	mat.roughness = 0.85
-	mat.metallic_specular = 0.25
-	for mesh in model.find_children("*", "MeshInstance3D", true, false):
-		mesh.material_override = mat
+	set_skin(1)
+	_add_sleeve()
 	for pose_name in ["open", "grip", "shaft"]:
 		var anim: Animation = load("res://assets/hand/%s_%s.res" % [pose_name, tag])
 		var bones := {}
@@ -39,6 +31,22 @@ func setup(c: XRController3D, is_left: bool) -> void:
 			if bone >= 0:
 				bones[bone] = anim.rotation_track_interpolate(t, 0.0)
 		poses[pose_name] = bones
+
+# 0 = pele clara, 1 = morena, 2 = negra
+const SKINS := [["Clara", "caucasian", Color(0.90, 0.94, 0.94)], ["Morena", "caucasian", Color(0.62, 0.62, 0.60)],
+	["Negra", "african", Color(1, 1, 1)]]
+
+func set_skin(index: int) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = load("res://assets/hand/%s_realistic_baseColor.png" % SKINS[index][1])
+	mat.albedo_color = SKINS[index][2]
+	mat.normal_enabled = true
+	mat.normal_texture = load("res://assets/hand/hands_normal.png")
+	mat.normal_scale = 0.6
+	mat.roughness = 0.65
+	mat.metallic_specular = 0.3
+	for mesh in skeleton.find_children("mesh_*", "MeshInstance3D", true, false):
+		mesh.material_override = mat
 
 func _process(_delta: float) -> void:
 	if controller == null or skeleton == null:
@@ -61,6 +69,25 @@ func _process(_delta: float) -> void:
 			target = poses["grip"].get(bone, open)
 			amount = trigger if bone_name.begins_with("Index") else grip
 		skeleton.set_bone_pose_rotation(bone, open.slerp(target, amount))
+
+# Munhequeira: cobre o corte do pulso.
+func _add_sleeve() -> void:
+	var wrist := skeleton.get_bone_global_rest(skeleton.find_bone("Wrist_" + tag)).origin
+	var knuckle := skeleton.get_bone_global_rest(skeleton.find_bone("Middle_Proximal_" + tag)).origin
+	var out := (wrist - knuckle).normalized()
+	var cyl := CylinderMesh.new()
+	cyl.bottom_radius = 0.032
+	cyl.top_radius = 0.033
+	cyl.height = 0.04
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.06, 0.06, 0.07)
+	mat.roughness = 0.95
+	var sleeve := MeshInstance3D.new()
+	sleeve.mesh = cyl
+	sleeve.material_override = mat
+	var x := out.cross(Vector3.RIGHT if absf(out.x) < 0.9 else Vector3.UP).normalized()
+	sleeve.transform = Transform3D(Basis(x, out, x.cross(out)), wrist + out * 0.012)
+	skeleton.add_child(sleeve)
 
 # Pontos usados para a colisao da luva com a mesa.
 func probe_points() -> PackedVector3Array:
