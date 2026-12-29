@@ -1,0 +1,26 @@
+config_version=5
+
+[application]
+
+config/name="Sinuca de Boteco"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
+
+[physics]
+
+common/physics_ticks_per_second=90
+
+[xr]
+
+openxr/enabled=true
+shaders/enabled=true
+openxr/extensions/meta/passthrough=true
+openxr/extensions/meta/anchor_api=true
+openxr/extensions/meta/scene_api=true

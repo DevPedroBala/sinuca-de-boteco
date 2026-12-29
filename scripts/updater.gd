@@ -1,0 +1,66 @@
+extends Node
+# Compara o numero do APK instalado com o ultimo Release do GitHub.
+
+signal status(text: String)
+
+var repo := ""
+var build := 0
+var apk_url := ""
+var latest := 0
+var busy := false
+
+func _ready() -> void:
+	var f := FileAccess.open("res://build_info.json", FileAccess.READ)
+	if f:
+		var data = JSON.parse_string(f.get_as_text())
+		if data is Dictionary:
+			repo = str(data.get("repo", ""))
+			build = int(data.get("build", 0))
+
+func check() -> void:
+	if repo == "":
+		return
+	var req := HTTPRequest.new()
+	add_child(req)
+	req.request_completed.connect(_checked.bind(req))
+	req.request("https://api.github.com/repos/%s/releases/latest" % repo, ["User-Agent: sinucadeboteco", "Accept: application/vnd.github+json"])
+
+func _checked(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, req: HTTPRequest) -> void:
+	req.queue_free()
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		return
+	var data = JSON.parse_string(body.get_string_from_utf8())
+	if not (data is Dictionary):
+		return
+	latest = int(str(data.get("tag_name", "v0")).trim_prefix("v"))
+	for asset in data.get("assets", []):
+		if str(asset.get("name", "")).ends_with(".apk"):
+			apk_url = str(asset.get("browser_download_url", ""))
+	if latest > build and apk_url != "":
+		status.emit("ATUALIZACAO %d disponivel: aperte o botao MENU" % latest)
+
+func has_update() -> bool:
+	return latest > build and apk_url != ""
+
+func download() -> void:
+	if busy or not has_update():
+		return
+	busy = true
+	status.emit("Baixando atualizacao...")
+	var req := HTTPRequest.new()
+	req.download_file = "user://update.apk"
+	add_child(req)
+	req.request_completed.connect(_downloaded.bind(req))
+	req.request(apk_url, ["User-Agent: sinucadeboteco"])
+
+func _downloaded(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray, req: HTTPRequest) -> void:
+	req.queue_free()
+	busy = false
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		status.emit("Falha ao baixar. Aperte MENU para tentar de novo")
+		return
+	status.emit("Abrindo o instalador...")
+	var err := OS.shell_open(ProjectSettings.globalize_path("user://update.apk"))
+	if err != OK:
+		status.emit("Instalador nao abriu. Abrindo o navegador...")
+		OS.shell_open(apk_url)
