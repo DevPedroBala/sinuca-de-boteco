@@ -63,8 +63,9 @@ func _process(_delta: float) -> void:
 			amount = 1.0
 		elif bridging:
 			# apoio: dedos quase esticados, polegar e indicador abracando o taco
-			target = poses["shaft"].get(bone, open)
-			amount = 0.55 if bone_name.begins_with("Index") or bone_name.begins_with("Thumb") else 0.12
+			# dedos abertos, um pouco curvados, para as juntas ficarem altas
+			target = poses["grip"].get(bone, open)
+			amount = 0.0 if bone_name.begins_with("Thumb") or bone_name.begins_with("Index") else 0.22
 		else:
 			target = poses["grip"].get(bone, open)
 			amount = trigger if bone_name.begins_with("Index") else grip
@@ -88,6 +89,25 @@ func _add_sleeve() -> void:
 	var x := out.cross(Vector3.RIGHT if absf(out.x) < 0.9 else Vector3.UP).normalized()
 	sleeve.transform = Transform3D(Basis(x, out, x.cross(out)), wrist + out * 0.012)
 	skeleton.add_child(sleeve)
+
+func _bone(bone_name: String) -> Vector3:
+	var at := skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(bone_name + "_" + tag)).origin
+	return global_transform.affine_inverse() * at
+
+# Apoio: mao espalmada no pano, com o taco passando POR CIMA, entre o polegar e o indicador.
+func rest_under_cue(point: Vector3, cue_dir: Vector3) -> void:
+	var wrist := _bone("Wrist")
+	var knuckle := _bone("Index_Proximal")
+	var forward := (_bone("Middle_Proximal") - wrist).normalized()
+	var across := knuckle - _bone("Little_Proximal")
+	var up := across.cross(forward).normalized()
+	var source := Basis(forward, up, forward.cross(up))
+	var flat := Vector3(cue_dir.x, 0, cue_dir.z).normalized().rotated(Vector3.UP, -0.50)
+	var target := Basis(flat, Vector3.UP, flat.cross(Vector3.UP))
+	var turn := target * source.transposed()
+	# o "V" onde o taco corre: entre a junta do indicador e o polegar
+	var notch := knuckle.lerp(_bone("Thumb_Distal"), 0.55) + up * 0.030
+	global_transform = Transform3D(turn, point - Vector3.UP * 0.010 - turn * notch)
 
 # Pontos usados para a colisao da luva com a mesa.
 func probe_points() -> PackedVector3Array:

@@ -2,7 +2,7 @@ extends Node3D
 
 enum Mode { PLACE, PLAY }
 
-const SIZES := [["Pequena", 0.70, 1.40], ["Boteco", 0.90, 1.80], ["Grande", 1.12, 2.24]]
+const SIZES := [["Mini", 0.55, 1.10], ["Pequena", 0.70, 1.40], ["Media", 0.90, 1.80], ["Grande", 1.12, 2.24]]
 const CUE_LENGTH := 1.40
 const TIP_REACH := 1.10        # da mao direita ate a ponta, segurando com uma mao
 const BRIDGE_GRAB := 0.14      # distancia para a mao esquerda pegar o apoio
@@ -58,6 +58,7 @@ func _ready() -> void:
 	var config := ConfigFile.new()
 	if config.load("user://config.cfg") == OK:
 		_apply_skin(clampi(config.get_value("player", "skin", 1), 0, 2))
+		size_index = clampi(config.get_value("player", "size", 1), 0, SIZES.size() - 1)
 
 	table = PoolTable.new()
 	add_child(table)
@@ -183,8 +184,8 @@ func _menu_items() -> Array:
 	if mode == Mode.PLAY:
 		items.append(["rack", "Arrumar as bolas"])
 		items.append(["move", "Mudar a mesa de lugar"])
-	else:
-		items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
+	items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
+	if mode == Mode.PLACE:
 		items.append(["scan", "Escanear o quarto"])
 	items.append(["skin", "Cor da mao: %s" % left_hand.SKINS[skin][0]])
 	items.append(["update", "Atualizar o jogo" + (" (nova versao!)" if updater.has_update() else "")])
@@ -215,14 +216,13 @@ func _choose(id: String) -> void:
 		"size":
 			size_index = (size_index + 1) % SIZES.size()
 			_apply_size()
+			_save_choices()
 		"scan":
 			_set_menu(false)
 			_scan_room()
 		"skin":
 			_apply_skin((skin + 1) % 3)
-			var config := ConfigFile.new()
-			config.set_value("player", "skin", skin)
-			config.save("user://config.cfg")
+			_save_choices()
 		"update":
 			_set_menu(false)
 			if updater.has_update():
@@ -235,6 +235,12 @@ func _apply_skin(index: int) -> void:
 	skin = index
 	left_hand.set_skin(index)
 	right_hand.set_skin(index)
+
+func _save_choices() -> void:
+	var config := ConfigFile.new()
+	config.set_value("player", "skin", skin)
+	config.set_value("player", "size", size_index)
+	config.save("user://config.cfg")
 
 func _update_menu() -> void:
 	var y := right.get_vector2("primary").y
@@ -278,12 +284,14 @@ func _process(delta: float) -> void:
 	else:
 		info.text = message
 		_play(delta)
-	_solid_hand(left_hand)
+	# fazendo o apoio, a mao esquerda ja foi posicionada embaixo do taco
+	if not (bridged and held and mode == Mode.PLAY and not menu_open):
+		_solid_hand(left_hand)
 	_solid_hand(right_hand)
 
 # A luva para em cima da mesa em vez de atravessar.
 func _solid_hand(hand: Node3D) -> void:
-	hand.position = Vector3.ZERO
+	hand.transform = Transform3D.IDENTITY
 	var lift := 0.0
 	for p in hand.probe_points():
 		var top: float = table.surface_height(p)
@@ -364,7 +372,7 @@ func _play(delta: float) -> void:
 		had_tip = false
 		left_hand.bridging = false
 		guide.visible = false
-		var rest := table.to_global(Vector3(table.width / 2 + 0.09, table.height + 0.064, -0.70))
+		var rest := table.to_global(Vector3(table.width / 2 + 0.09, table.height + 0.064, -table.length / 2))
 		cue.visible = true
 		cue.global_transform = Transform3D(table.global_transform.basis, rest)
 		return
@@ -421,6 +429,10 @@ func _play(delta: float) -> void:
 	cue.global_position = shown_tip
 	cue.look_at(shown_tip + real_dir, Vector3.UP if absf(real_dir.y) < 0.99 else Vector3.RIGHT)
 
+	if bridged:
+		var spot := Geometry3D.get_closest_point_to_segment(front, shown_tip, shown_tip - real_dir * CUE_LENGTH)
+		left_hand.rest_under_cue(spot, real_dir)
+
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
 	guide.visible = can_shoot and not hit and flat.length() > 0.5
 	if guide.visible:
@@ -432,7 +444,7 @@ func _play(delta: float) -> void:
 # Com apoio: a mao da frente nao afunda na mesa e a ponta fica na altura da bola.
 func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
 	var top: float = table.to_global(Vector3(0, table.height, 0)).y
-	front.y = clampf(front.y, top + 0.035, top + 0.075)
+	front.y = clampf(front.y, top + 0.052, top + 0.085)
 	var dir := (front - back).normalized()
 	var tip := back + dir * TIP_REACH
 	tip.y = clampf(tip.y, top + 0.012, top + 0.044)
