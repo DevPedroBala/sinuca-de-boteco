@@ -8,6 +8,8 @@ var build := 0
 var apk_url := ""
 var latest := 0
 var busy := false
+var installer = null
+var last_status := ""
 
 func _ready() -> void:
 	var f := FileAccess.open("res://build_info.json", FileAccess.READ)
@@ -59,8 +61,21 @@ func _downloaded(result: int, code: int, _headers: PackedStringArray, _body: Pac
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		status.emit("Falha ao baixar. Aperte MENU para tentar de novo")
 		return
-	status.emit("Abrindo o instalador...")
-	var err := OS.shell_open(ProjectSettings.globalize_path("user://update.apk"))
-	if err != OK:
-		status.emit("Instalador nao abriu. Abrindo o navegador...")
-		OS.shell_open(apk_url)
+	_install(ProjectSettings.globalize_path("user://update.apk"))
+
+# Instalador nativo (android_src/java).
+func _install(path: String) -> void:
+	var java = JavaClassWrapper.wrap("com.sinucadeboteco.update.Updater")
+	if java == null or not Engine.has_singleton("AndroidRuntime"):
+		status.emit("Instalador indisponivel nesta versao")
+		return
+	installer = java
+	java.install(Engine.get_singleton("AndroidRuntime").getActivity(), path)
+
+func _process(_delta: float) -> void:
+	if installer == null:
+		return
+	var text := str(installer.getStatus())
+	if text != last_status:
+		last_status = text
+		status.emit(text)
