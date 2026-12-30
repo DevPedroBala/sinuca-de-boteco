@@ -36,6 +36,10 @@ var menu_index := 0
 var stick_free := true
 
 var held := false              # taco na mao direita (grip)
+var parked := false            # taco seguro so pela esquerda
+var grip_was := false
+var zone_was := false
+var reach := TIP_REACH         # da mao direita ate a ponta (onde voce esta segurando)
 var bridged := false           # mao esquerda apoiando (grip)
 var locked := false            # gatilho: taco so vai para frente e para tras
 var lock_dir := Vector3.FORWARD
@@ -275,6 +279,7 @@ func _process(delta: float) -> void:
 		_update_menu()
 	elif mode == Mode.PLACE:
 		held = false
+		parked = false
 		bridged = false
 		cue.visible = false
 		guide.visible = false
@@ -344,29 +349,33 @@ func _build_cue() -> void:
 	add_child(guide)
 
 func _play(delta: float) -> void:
-	var was_held := held
-	held = right.get_float("grip") > 0.5
-	if held and not was_held:
-		right.trigger_haptic_pulse("haptic", 0.0, 0.3, 0.04, 0.0)
 	var back := right_grip.global_position
 	var front := left_grip.global_position
+	_hold_cue(back, front)
 
 	if not held:
-		# taco solto: fica deitado em cima da borda direita da mesa
-		bridged = false
+		# guardado nas costas (some) ou parado na mao esquerda
 		locked = false
 		had_tip = false
 		guide.visible = false
-		var rest := table.to_global(Vector3(table.width / 2 + 0.09, table.height + 0.064, -table.length / 2))
-		cue.visible = true
-		cue.global_transform = Transform3D(table.global_transform.basis, rest)
+		cue.visible = parked
+		if not parked:
+			bridged = false
+			if message == "":
+				info.text = "Pegue o taco nas costas:\nmao direita atras do ombro + botao lateral"
 		return
+
+	# analogico direito desliza o taco na mao (nao mexe com o gatilho apertado)
+	var slide := right.get_vector2("primary").y
+	if absf(slide) > 0.5 and right.get_float("trigger") <= 0.6:
+		reach = clampf(reach + slide * delta * 0.6, 0.25, 1.35)
+		had_tip = false
 
 	# apoio: grip esquerdo perto da haste do taco
 	var forward := -right.global_transform.basis.z
 	if left.get_float("grip") > 0.5:
 		if not bridged:
-			var near := Geometry3D.get_closest_point_to_segment(front, back, back + forward * TIP_REACH)
+			var near := Geometry3D.get_closest_point_to_segment(front, back, back + forward * reach)
 			bridged = near.distance_to(front) < BRIDGE_GRAB and back.distance_to(front) > 0.2
 	else:
 		bridged = false
@@ -387,7 +396,7 @@ func _play(delta: float) -> void:
 		dir = lock_dir
 		grip_back = lock_back + dir * (back - lock_back).dot(dir)
 
-	var tip := grip_back + dir * TIP_REACH
+	var tip := grip_back + dir * reach
 	var can_shoot := not table.moving()
 	var ball: Vector3 = table.ball_world(table.cue_ball())
 	# pose do taco ja sem atravessar a mesa: e a mesma na tela e na tacada
@@ -423,10 +432,50 @@ func _play(delta: float) -> void:
 	var side := (to_ball - flat * ahead).length()
 	guide.visible = guide_on and can_shoot and not hit and ahead > 0.0 and ahead < 0.45 and side < PoolTable.R * 1.3
 	if guide.visible:
-		var reach := _guide_length(table.cue_ball().pos, flat)
-		guide.global_position = ball + flat * (PoolTable.R + reach / 2.0)
+		var span := _guide_length(table.cue_ball().pos, flat)
+		guide.global_position = ball + flat * (PoolTable.R + span / 2.0)
 		guide.look_at(guide.global_position + flat, Vector3.UP)
-		guide.scale = Vector3(1, 1, reach)
+		guide.scale = Vector3(1, 1, span)
+
+# mao atras do ombro (ou da cabeca): e onde o taco fica guardado
+func _on_back(hand: Vector3) -> bool:
+	var rel := hand - camera.global_position
+	var look := -camera.global_transform.basis.z
+	look.y = 0
+	var flat := Vector3(rel.x, 0, rel.z)
+	return rel.y > -0.65 and flat.length() < 0.8 and flat.dot(look.normalized()) < 0.08
+
+# Pegar e soltar o taco. Sai das costas; na mesa da para trocar a mao direita de lugar
+# enquanto a esquerda segura.
+func _hold_cue(back: Vector3, front: Vector3) -> void:
+	var grip := right.get_float("grip") > 0.5
+	var left_grip_on := left.get_float("grip") > 0.5
+	var zone := not held and _on_back(back)
+	if zone and not zone_was:
+		right.trigger_haptic_pulse("haptic", 0.0, 0.15, 0.03, 0.0)
+	zone_was = zone
+	if grip and not grip_was and not held:
+		var taken := false
+		if parked:
+			var tip := cue.global_position
+			var butt := tip + cue.global_transform.basis.z * CUE_LENGTH
+			var near := Geometry3D.get_closest_point_to_segment(back, tip, butt)
+			if near.distance_to(back) < 0.22:
+				reach = clampf(near.distance_to(tip), 0.25, 1.35)
+				taken = true
+		if not taken and zone:
+			reach = TIP_REACH
+			taken = true
+		if taken:
+			held = true
+			parked = false
+			right.trigger_haptic_pulse("haptic", 0.0, 0.4, 0.05, 0.0)
+	elif not grip and held:
+		held = false
+		parked = bridged and left_grip_on
+	if parked and not left_grip_on:
+		parked = false
+	grip_was = grip
 
 # Com apoio: a mao da frente so nao afunda na mesa; para cima ela e livre.
 func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
@@ -439,7 +488,7 @@ func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
 	if dir.y < -0.20 or front.y > top + 0.11:
 		return dir
 	front.y = minf(front.y, top + 0.085)
-	var tip := back + (front - back).normalized() * TIP_REACH
+	var tip := back + (front - back).normalized() * reach
 	tip.y = clampf(tip.y, top + 0.012, top + 0.044)
 	return (tip - back).normalized()
 

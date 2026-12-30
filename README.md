@@ -24,6 +24,8 @@ e cole o conteudo desse arquivo.
   SEGURE o gatilho direito, puxe o taco para tras e empurre.
 - MENU (tres tracinhos, controle esquerdo): arrumar bolas, mover mesa, 4 tamanhos, escanear, linha guia e atualizar.
 
+Taco: guardado nas costas (mao direita atras do ombro + grip). Soltou, volta. Analogico direito desliza o taco na mao.
+
 ## Atualizacao
 Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; abra o MENU, escolha Atualizar e confirme.
 (A instalacao de dentro do jogo ainda precisa ser testada no Quest.)

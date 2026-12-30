@@ -4,6 +4,9 @@ config_version=5
 
 config/name="Sinuca de Boteco"
 run/main_scene="res://main.tscn"
+config/icon="res://icons/icon.png"
+boot_splash/image="res://icons/splash.png"
+boot_splash/bg_color=Color(0.08, 0.055, 0.047, 1)
 config/features=PackedStringArray("4.7")
 
 [rendering]
