@@ -344,7 +344,10 @@ func _build_cue() -> void:
 	add_child(guide)
 
 func _play(delta: float) -> void:
+	var was_held := held
 	held = right.get_float("grip") > 0.5
+	if held and not was_held:
+		right.trigger_haptic_pulse("haptic", 0.0, 0.3, 0.04, 0.0)
 	var back := right_grip.global_position
 	var front := left_grip.global_position
 
@@ -425,13 +428,18 @@ func _play(delta: float) -> void:
 		guide.look_at(guide.global_position + flat, Vector3.UP)
 		guide.scale = Vector3(1, 1, reach)
 
-# Com apoio: a mao da frente nao afunda na mesa e a ponta fica na altura da bola.
+# Com apoio: a mao da frente so nao afunda na mesa; para cima ela e livre.
 func _bridge_direction(back: Vector3, front: Vector3) -> Vector3:
 	front.y += 0.045   # o taco passa por cima do controle
 	var top: float = table.to_global(Vector3(0, table.height, 0)).y
-	front.y = clampf(front.y, top + 0.052, top + 0.085)
+	front.y = maxf(front.y, top + 0.040)
 	var dir := (front - back).normalized()
-	var tip := back + dir * TIP_REACH
+	# mao apoiada baixa e taco quase deitado: uma ajudinha para a ponta pegar na bola.
+	# mao levantada ou taco inclinado (de cima para baixo): nenhuma correcao.
+	if dir.y < -0.20 or front.y > top + 0.11:
+		return dir
+	front.y = minf(front.y, top + 0.085)
+	var tip := back + (front - back).normalized() * TIP_REACH
 	tip.y = clampf(tip.y, top + 0.012, top + 0.044)
 	return (tip - back).normalized()
 
