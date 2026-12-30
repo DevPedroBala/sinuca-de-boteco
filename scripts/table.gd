@@ -24,6 +24,12 @@ class Ball:
 
 signal knocked(strength: float, at: Vector3)
 signal pocketed(at: Vector3)
+signal racked
+
+# o que aconteceu na tacada atual (para as regras)
+var shot := false
+var first_hit := -1
+var potted: Array[int] = []
 
 var width := 0.90
 var length := 1.80
@@ -347,6 +353,25 @@ func rack() -> void:
 			var z := -length / 4 - row * R * 1.76
 			_new_ball(order[k], Vector2(x, z))
 			k += 1
+	shot = false
+	racked.emit()
+
+func respot(b: Ball, at: Vector2) -> void:
+	b.active = true
+	b.sink = -1.0
+	b.vel = Vector2.ZERO
+	b.roll = Vector2.ZERO
+	b.pos = at
+	for attempt in 30:
+		var free := true
+		for other in balls:
+			if other != b and other.active and other.pos.distance_to(b.pos) < R * 2.05:
+				free = false
+		if free:
+			break
+		var step := (attempt / 2 + 1) * R * 2.1
+		b.pos.x = step if attempt % 2 == 0 else -step
+	_draw_ball(b)
 
 func cue_ball() -> Ball:
 	return balls[0]
@@ -379,6 +404,9 @@ func moving() -> bool:
 
 # dir: direcao da tacada no plano da mesa. high/lateral: ponto de contato de -0.6 a 0.6.
 func strike(dir: Vector2, speed: float, high: float, lateral: float) -> void:
+	shot = true
+	first_hit = -1
+	potted.clear()
 	var c := cue_ball()
 	c.vel = dir * speed
 	c.roll = dir * speed * high * 2.5
@@ -488,6 +516,8 @@ func _collide(a: Ball, b: Ball) -> void:
 	var rel := (a.vel - b.vel).dot(n)
 	if rel <= 0.0:
 		return
+	if first_hit < 0 and (a.number == 0 or b.number == 0):
+		first_hit = a.number + b.number
 	var j := rel * (1.0 + 0.95) / 2.0
 	a.vel -= n * j
 	b.vel += n * j
@@ -500,6 +530,7 @@ func _edges(b: Ball) -> void:
 			b.active = false
 			b.sink = 0.0
 			pocketed.emit(ball_world(b))
+			potted.append(b.number)
 			b.pocket = p
 			b.vel = Vector2.ZERO
 			b.roll = Vector2.ZERO

@@ -30,6 +30,7 @@ var message := ""
 var menu: Label3D
 var guide_on := true
 var sounds: Node3D
+var game: Node3D
 var last_real_butt := Vector3.ZERO
 var menu_open := false
 var menu_index := 0
@@ -75,6 +76,11 @@ func _ready() -> void:
 	table.pocketed.connect(func(at: Vector3): sounds.play("pocket", at, 1.0))
 	sounds = load("res://scripts/sounds.gd").new()
 	add_child(sounds)
+	game = load("res://scripts/match.gd").new()
+	add_child(game)
+	game.setup(self)
+	game.vs_machine = config.get_value("player", "machine", true)
+	game.level = clampi(config.get_value("player", "level", 1), 0, 2)
 
 	_build_cue()
 	info = Label3D.new()
@@ -191,11 +197,14 @@ func _button(action: String, tracker: String) -> void:
 func _menu_items() -> Array:
 	var items := [["back", "Voltar ao jogo"]]
 	if mode == Mode.PLAY:
-		items.append(["rack", "Arrumar as bolas"])
+		items.append(["rack", "Nova partida (arrumar as bolas)"])
 		items.append(["move", "Mudar a mesa de lugar"])
 	items.append(["size", "Tamanho da mesa: %s" % SIZES[size_index][0]])
 	if mode == Mode.PLACE:
 		items.append(["scan", "Escanear o quarto"])
+	items.append(["rival", "Adversario: %s" % ("Maquina" if game.vs_machine else "Nenhum (treino)")])
+	if game.vs_machine:
+		items.append(["level", "Nivel da maquina: %s" % game.LEVELS[game.level][0]])
 	items.append(["guide", "Linha guia: %s" % ("Ligada" if guide_on else "Desligada")])
 	items.append(["update", "Atualizar o jogo" + (" (nova versao!)" if updater.has_update() else "")])
 	return items
@@ -229,6 +238,13 @@ func _choose(id: String) -> void:
 		"scan":
 			_set_menu(false)
 			_scan_room()
+		"rival":
+			game.vs_machine = not game.vs_machine
+			game.reset()
+			_save_choices()
+		"level":
+			game.level = (game.level + 1) % 3
+			_save_choices()
 		"guide":
 			guide_on = not guide_on
 			_save_choices()
@@ -243,6 +259,8 @@ func _choose(id: String) -> void:
 func _save_choices() -> void:
 	var config := ConfigFile.new()
 	config.set_value("player", "guide", guide_on)
+	config.set_value("player", "machine", game.vs_machine)
+	config.set_value("player", "level", game.level)
 	config.set_value("player", "size", size_index)
 	config.save("user://config.cfg")
 
@@ -276,6 +294,7 @@ func _process(delta: float) -> void:
 		had_tip = false
 		locked = false
 		guide.visible = false
+		game.hide_all()
 		_update_menu()
 	elif mode == Mode.PLACE:
 		held = false
@@ -283,11 +302,13 @@ func _process(delta: float) -> void:
 		bridged = false
 		cue.visible = false
 		guide.visible = false
+		game.hide_all()
 		_place(delta, right.get_vector2("primary"), left.get_vector2("primary"))
 		var warn := "\n!! A mesa esta batendo em algo !!" if _blocked() else ""
 		info.text = "POSICIONAR (mesa %s)\nAponte para o chao com o controle direito\nAnalogico direito: girar | esquerdo: altura\nBotao MENU: tamanho e escaneamento\nGatilho direito: confirmar\n%s%s" % [SIZES[size_index][0], message, warn]
 	else:
 		info.text = message
+		game.update(delta)
 		_play(delta)
 
 func _place(delta: float, rstick: Vector2, lstick: Vector2) -> void:
@@ -312,8 +333,21 @@ func _blocked() -> bool:
 	return not get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 func _build_cue() -> void:
-	cue = Node3D.new()
+	cue = _make_cue()
 	add_child(cue)
+	guide = MeshInstance3D.new()
+	var line := BoxMesh.new()
+	line.size = Vector3(0.003, 0.001, 1.0)
+	guide.mesh = line
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.albedo_color = Color(1, 1, 1, 0.55)
+	guide.material_override = gm
+	add_child(guide)
+
+func _make_cue() -> Node3D:
+	var stick := Node3D.new()
 	# [raio ponta, raio cabo, comprimento, centro, cor, aspereza]. +Z vai da ponta para o cabo.
 	var parts := [
 		[0.0062, 0.0062, 0.008, 0.004, Color(0.10, 0.30, 0.70), 0.9],
@@ -336,17 +370,8 @@ func _build_cue() -> void:
 		mi.material_override = m
 		mi.rotation.x = PI / 2
 		mi.position.z = p[3]
-		cue.add_child(mi)
-	guide = MeshInstance3D.new()
-	var line := BoxMesh.new()
-	line.size = Vector3(0.003, 0.001, 1.0)
-	guide.mesh = line
-	var gm := StandardMaterial3D.new()
-	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.albedo_color = Color(1, 1, 1, 0.55)
-	guide.material_override = gm
-	add_child(guide)
+		stick.add_child(mi)
+	return stick
 
 func _play(delta: float) -> void:
 	var back := right_grip.global_position
@@ -397,7 +422,7 @@ func _play(delta: float) -> void:
 		grip_back = lock_back + dir * (back - lock_back).dot(dir)
 
 	var tip := grip_back + dir * reach
-	var can_shoot := not table.moving()
+	var can_shoot: bool = not table.moving() and not table.shot and game.player_turn()
 	var ball: Vector3 = table.ball_world(table.cue_ball())
 	# pose do taco ja sem atravessar a mesa: e a mesma na tela e na tacada
 	var lifted := _lift_over_table(tip, tip - dir * CUE_LENGTH)
@@ -412,7 +437,7 @@ func _play(delta: float) -> void:
 			if closest.distance_to(ball) < PoolTable.R + TIP_R:
 				_hit(ball, real_dir, last_real_tip)
 				hit = true
-	if had_tip and not hit:
+	if had_tip and not hit and game.player_turn():
 		table.nudge(real_tip, lifted[1], last_real_tip, last_real_butt, delta)
 	last_tip = tip
 	last_real_tip = real_tip
