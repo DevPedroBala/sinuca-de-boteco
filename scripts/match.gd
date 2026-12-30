@@ -20,6 +20,7 @@ var over := false
 var news := ""
 var clock := 0.0
 var plan := {}
+var idea := {}           # o que a maquina esta pensando
 var restart := 0.0
 
 func setup(owner_node: Node3D) -> void:
@@ -44,6 +45,7 @@ func reset() -> void:
 	news = ""
 	clock = 0.0
 	plan = {}
+	idea = {}
 	restart = 0.0
 
 func player_turn() -> bool:
@@ -121,9 +123,7 @@ func resolve() -> void:
 	var on_eight: bool = me != 0 and left_of(me) + mine_now == 0
 	var scratch := 0 in potted
 	var foul := ""
-	if scratch:
-		foul = "a branca caiu"
-	elif first < 0:
+	if first < 0:
 		foul = "nao acertou nenhuma bola"
 	elif on_eight and first != 8:
 		foul = "tinha que bater na 8"
@@ -133,13 +133,16 @@ func resolve() -> void:
 		foul = "bateu na bola do adversario"
 	var who := "Voce" if turn == 0 else "A maquina"
 
-	if 8 in potted:
+	# matou a branca (suicidio) ou a 8: acaba o jogo
+	if 8 in potted or scratch:
 		var won := on_eight and not scratch and foul == ""
 		var winner := turn if won else 1 - turn
 		over = true
 		restart = 8.0
 		news = "VOCE GANHOU!" if winner == 0 else "A MAQUINA GANHOU"
-		if not won:
+		if scratch:
+			news += " (%s matou a branca)" % ("voce" if turn == 0 else "a maquina")
+		elif not won:
 			news += " (a 8 caiu na hora errada)"
 		return
 
@@ -156,6 +159,7 @@ func resolve() -> void:
 		turn = 1 - turn
 	clock = 0.0
 	plan = {}
+	idea = {}
 
 # ---------- jogada da maquina ----------
 
@@ -183,11 +187,10 @@ func _clear(from: Vector2, to: Vector2, ignore: Array) -> bool:
 			return false
 	return true
 
-# Escolhe a melhor bola e cacapa. Devolve a direcao e a forca da tacada.
-func choose(player: int) -> Dictionary:
+# Jogadas possiveis, da melhor para a pior.
+func options(player: int) -> Array:
 	var c: PoolTable.Ball = table.cue_ball()
-	var best := {}
-	var score := -1.0
+	var pots := []
 	var hw := table.width / 2 - PoolTable.R
 	var hl := table.length / 2 - PoolTable.R
 	var targets := _targets(player)
@@ -206,36 +209,101 @@ func choose(player: int) -> Dictionary:
 			if cut < 0.3 or not _clear(c.pos, ghost, [c, t]) or not _clear(t.pos, mouth, [c, t]):
 				continue
 			var run: float = t.pos.distance_to(mouth)
-			var value: float = cut * cut / (0.4 + a.length() + run * 1.5)
-			if value > score:
-				score = value
-				var out := sqrt(2.0 * 0.25 * run) + 0.55
-				var impact := out / (0.97 * cut)
-				best = {"dir": a.normalized(), "speed": clampf(sqrt(impact * impact + 1.4 * a.length()), 0.6, 4.0), "target": t.number}
-	if best.is_empty():
-		# sem bola para derrubar: pelo menos acerta uma que seja dela
-		var near := INF
-		for t in targets:
-			var d: float = c.pos.distance_to(t.pos)
-			if not _clear(c.pos, t.pos - (t.pos - c.pos).normalized() * PoolTable.R * 2.0, [c, t]):
-				d += 10.0
-			if d < near:
-				near = d
-				best = {"dir": (t.pos - c.pos).normalized(), "speed": 1.6, "target": t.number}
-	if best.is_empty():
-		best = {"dir": Vector2(0, -1), "speed": 1.5, "target": 0}
+			var out := sqrt(2.0 * 0.25 * run) + 0.55
+			var impact := out / (0.97 * cut)
+			pots.append({"dir": a.normalized(), "speed": clampf(sqrt(impact * impact + 1.4 * a.length()), 0.6, 4.0),
+				"value": cut * cut / (0.4 + a.length() + run * 1.5)})
+	pots.sort_custom(func(x, y): return x["value"] > y["value"])
+	var list := []
+	for factor in [1.0, 0.8, 1.3]:
+		for shot in pots.slice(0, 5):
+			list.append({"dir": shot["dir"], "speed": shot["speed"] * factor})
+	# sem derrubar: so encostar numa bola dela, de varios jeitos
+	targets.sort_custom(func(x, y): return c.pos.distance_to(x.pos) < c.pos.distance_to(y.pos))
+	for speed in [1.1, 1.8, 0.8]:
+		for angle in [0.0, 0.7, -0.7]:
+			for t in targets.slice(0, 4):
+				var to: Vector2 = t.pos - c.pos
+				var thin := asin(clampf(PoolTable.R * 2.0 / maxf(to.length(), PoolTable.R * 2.0), 0.0, 1.0))
+				list.append({"dir": to.normalized().rotated(angle * thin), "speed": speed})
+	if list.is_empty():
+		list.append({"dir": Vector2(0, -1), "speed": 1.5})
+	return list
+
+# Quanto vale o resultado previsto: 3 derruba a dela, 2 jogada limpa, 1 falta, 0 perde o jogo.
+func _rank(player: int, sim: Dictionary) -> int:
+	var me: int = group[player]
+	var potted: Array = sim["potted"]
+	var first: int = sim["first"]
+	var on_eight: bool = me != 0 and left_of(me) == 0
+	var legal := first > 0
+	if on_eight:
+		legal = first == 8
+	elif me == 0:
+		legal = first > 0 and first != 8
+	else:
+		legal = group_of(first) == me
+	if 0 in potted or (8 in potted and not (on_eight and legal)):
+		return 0
+	if not legal:
+		return 1
+	for n in potted:
+		if n == 8 or (me == 0 and n > 0) or (me != 0 and group_of(n) == me):
+			return 3
+	return 2
+
+func start_thinking(player: int) -> void:
+	idea = {"player": player, "list": options(player), "index": 0, "sim": {}, "best": {}, "rank": -1}
+
+# Testa as jogadas aos pouquinhos (budget em microssegundos). true quando decidiu.
+func think(budget: int) -> bool:
+	var until := Time.get_ticks_usec() + budget
+	var list: Array = idea["list"]
+	while idea["index"] < mini(list.size(), 40):
+		var shot: Dictionary = list[idea["index"]]
+		if idea["sim"].is_empty():
+			idea["sim"] = table.sim_start(shot["dir"], shot["speed"])
+		if not table.sim_run(idea["sim"], until):
+			return false
+		var rank := _rank(idea["player"], idea["sim"])
+		idea["sim"] = {}
+		idea["index"] += 1
+		if rank > idea["rank"]:
+			idea["rank"] = rank
+			idea["best"] = shot
+		if rank == 3:
+			return true
+		if Time.get_ticks_usec() >= until:
+			return false
+	return true
+
+# A jogada escolhida, com o erro de mira do nivel.
+func decided() -> Dictionary:
+	var best: Dictionary = idea["best"] if not idea["best"].is_empty() else idea["list"][0]
 	var error := deg_to_rad(float(LEVELS[level][1]))
-	best["dir"] = (best["dir"] as Vector2).rotated(randfn(0.0, error))
-	best["speed"] = best["speed"] * randf_range(0.95, 1.08)
-	return best
+	return {"dir": (best["dir"] as Vector2).rotated(randfn(0.0, error)), "speed": best["speed"] * randf_range(0.97, 1.04)}
+
+# Pensa de uma vez so (usado nos testes).
+func choose(player: int) -> Dictionary:
+	start_thinking(player)
+	while not think(1000000):
+		pass
+	return decided()
 
 func _machine(delta: float) -> void:
 	if plan.is_empty():
-		plan = choose(1)
-		clock = 0.0
+		if idea.is_empty():
+			start_thinking(1)
+			clock = 0.0
+		clock += delta
+		# pensa um pouco a cada quadro para nao travar a imagem (alguns segundos no maximo)
+		var ready := think(3500)
+		if clock < THINK * 0.5 or (not ready and clock < (4.0 if idea["rank"] >= 2 else 7.0)):
+			return
+		plan = decided()
+		idea = {}
+		clock = THINK * 0.5
 	clock += delta
-	if clock < THINK * 0.5:
-		return
 	var d: Vector2 = plan["dir"]
 	var flat := (table.global_transform.basis * Vector3(d.x, 0, d.y)).normalized()
 	var dir := (flat * cos(0.10) + Vector3.DOWN * sin(0.10)).normalized()

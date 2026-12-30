@@ -401,11 +401,11 @@ func strike(dir: Vector2, speed: float, high: float, lateral: float) -> void:
 	c.roll = dir * speed * high * 2.5
 	c.side = lateral * speed
 
-# O taco empurra as bolas que ele encostar. a-b: taco agora (ponta, cabo); old_a-old_b: antes.
+# So a branca reage a um esbarrao do taco; as coloridas nao. a-b: taco agora (ponta, cabo); old_a-old_b: antes.
 func nudge(a: Vector3, b: Vector3, old_a: Vector3, old_b: Vector3, delta: float) -> void:
 	var along := (b - a).normalized()
 	for ball in balls:
-		if not ball.active:
+		if not ball.active or ball.number != 0:
 			continue
 		var centre := ball_world(ball)
 		var spot := Geometry3D.get_closest_point_to_segment(centre, a, b)
@@ -436,11 +436,71 @@ func nudge(a: Vector3, b: Vector3, old_a: Vector3, old_b: Vector3, delta: float)
 			if push > 0.1:
 				knocked.emit(push, centre)
 
+# ---------- previsao de uma tacada (a maquina "imagina" antes de tacar) ----------
+
+const SUBSTEPS := 5                  # por quadro de fisica (90 por segundo)
+const SIM_DT := 1.0 / (90.0 * SUBSTEPS)   # a previsao usa o mesmo passo
+
+func sim_start(dir: Vector2, speed: float) -> Dictionary:
+	var copies: Array[Ball] = []
+	for b in balls:
+		if not b.active:
+			continue
+		var c := Ball.new()
+		c.number = b.number
+		c.pos = b.pos
+		if b.number == 0:
+			c.vel = dir * speed
+		copies.append(c)
+	var out: Array[int] = []
+	return {"balls": copies, "potted": out, "first": -1, "steps": 0, "done": false}
+
+# Avanca a previsao ate acabar ou ate o tempo limite (em microssegundos do relogio).
+func sim_run(sim: Dictionary, until: int) -> bool:
+	var list: Array[Ball] = sim["balls"]
+	var keep := [first_hit, potted, scratch_timer]
+	set_block_signals(true)
+	first_hit = sim["first"]
+	potted = sim["potted"]
+	while not sim["done"]:
+		for n in 30:
+			var busy: Array[int] = []
+			for i in list.size():
+				var b := list[i]
+				if b.active and (b.vel != Vector2.ZERO or b.roll != Vector2.ZERO):
+					_integrate(b, SIM_DT)
+					busy.append(i)
+			for i in busy:
+				for j in list.size():
+					if j != i:
+						_collide(list[mini(i, j)], list[maxi(i, j)])
+			for b in list:
+				if b.active and b.vel != Vector2.ZERO:
+					_edges(b)
+			sim["steps"] += 1
+			var still := true
+			for b in list:
+				if b.active and (b.vel.length() > 0.004 or b.roll.length() > 0.02):
+					still = false
+					break
+			# a branca ou a 8 caiu, parou tudo ou passou tempo demais
+			if still or 0 in potted or 8 in potted or sim["steps"] > 4500:
+				sim["done"] = true
+				break
+		if Time.get_ticks_usec() >= until:
+			break
+	sim["first"] = first_hit
+	first_hit = keep[0]
+	potted = keep[1]
+	scratch_timer = keep[2]
+	set_block_signals(false)
+	return sim["done"]
+
 func _physics_process(delta: float) -> void:
 	if balls.is_empty():
 		return
-	var dt := delta / 10.0
-	for step in 10:
+	var dt := delta / SUBSTEPS
+	for step in SUBSTEPS:
 		for b in balls:
 			if b.active:
 				_integrate(b, dt)

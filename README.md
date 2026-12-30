@@ -27,7 +27,7 @@ e cole o conteudo desse arquivo.
 Taco: guardado nas costas (mao direita atras do ombro + grip). Soltou, volta. Analogico direito para frente/tras desliza o taco na mao, para os lados gira a mesa.
 Analogico esquerdo arrasta a mesa (frente, tras e lados).
 
-Partida contra a maquina (lisas x listradas, 8 por ultimo), 3 niveis. No menu da para treinar sozinho.
+Partida contra a maquina (lisas x listradas, 8 por ultimo; matou a branca ou a 8 na hora errada, perdeu), 3 niveis. No menu da para treinar sozinho.
 
 ## Atualizacao
 Cada alteracao enviada ao GitHub gera uma versao nova. O jogo avisa; abra o MENU, escolha Atualizar e confirme.

@@ -311,6 +311,11 @@ func _process(delta: float) -> void:
 		_adjust_table(delta)
 		game.update(delta)
 		_play(delta)
+	for model in [left_hand, right_hand]:
+		if mode == Mode.PLAY:
+			model.rest_on(table)
+		else:
+			model.position = Vector3.ZERO
 
 # Durante o jogo: analogico direito (para os lados) gira a mesa, esquerdo arrasta.
 # Para frente/tras no direito continua deslizando o taco.

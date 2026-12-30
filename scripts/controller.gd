@@ -47,6 +47,21 @@ func _part(mesh: Mesh, mat: Material, at: Vector3) -> void:
 	mi.position = at
 	fallback.add_child(mi)
 
+# pontos do controle (em relacao a mao) que nao podem entrar na mesa
+const SHAPE := [Vector3(0, 0, 0), Vector3(0, 0.035, -0.055), Vector3(0.045, 0.025, -0.030),
+	Vector3(-0.045, 0.025, -0.030), Vector3(0, -0.055, 0.055), Vector3(0, 0.050, 0.010)]
+
+func rest_on(table: PoolTable) -> void:
+	position = Vector3.ZERO
+	var lift := 0.0
+	for point in SHAPE:
+		var p := to_global(point)
+		var top := table.surface_height(p)
+		if top > -INF and p.y > top - 0.25:
+			lift = maxf(lift, top + 0.008 - p.y)
+	if lift > 0.0:
+		global_position += Vector3(0, lift, 0)
+
 func _process(_delta: float) -> void:
 	if official and fallback.visible and official.call("has_render_model_node"):
 		fallback.visible = false
