@@ -24,7 +24,8 @@ e cole o conteudo desse arquivo.
   SEGURE o gatilho direito, puxe o taco para tras e empurre.
 - MENU (tres tracinhos, controle esquerdo): arrumar bolas, mover mesa, 4 tamanhos, escanear, linha guia e atualizar.
 
-Taco: guardado nas costas (mao direita atras do ombro + grip). Soltou, volta. Analogico direito desliza o taco na mao.
+Taco: guardado nas costas (mao direita atras do ombro + grip). Soltou, volta. Analogico direito para frente/tras desliza o taco na mao, para os lados gira a mesa.
+Analogico esquerdo arrasta a mesa (frente, tras e lados).
 
 Partida contra a maquina (lisas x listradas, 8 por ultimo), 3 niveis. No menu da para treinar sozinho.
 

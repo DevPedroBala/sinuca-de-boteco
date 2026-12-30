@@ -85,11 +85,11 @@ func _make_materials() -> void:
 	var wood := _noise_texture(Color(0.45, 0.40, 0.36), Color.WHITE, 0.06, 12)
 	mats["felt"] = _mat(felt, Color(0.03, 0.36, 0.18), 1.0, 5.0)
 	mats["cushion"] = _mat(felt, Color(0.025, 0.30, 0.15), 1.0, 5.0)
-	mats["wood"] = _mat(wood, Color(0.38, 0.17, 0.07), 0.28, 2.0)
-	mats["dark"] = _mat(wood, Color(0.20, 0.08, 0.035), 0.35, 2.0)
+	mats["wood"] = _mat(wood, Color(0.028, 0.028, 0.030), 0.28, 2.0)
+	mats["dark"] = _mat(wood, Color(0.016, 0.016, 0.018), 0.35, 2.0)
 	mats["brass"] = _mat(null, Color(0.80, 0.62, 0.28), 0.3, 1.0)
 	mats["brass"].metallic = 0.9
-	mats["leather"] = _mat(null, Color(0.07, 0.04, 0.025), 0.6, 1.0)
+	mats["leather"] = _mat(null, Color(0.02, 0.02, 0.02), 0.6, 1.0)
 	mats["net"] = _mat(null, Color(0.85, 0.80, 0.68), 0.9, 1.0)
 	var grad := Gradient.new()
 	grad.set_color(0, Color(0, 0, 0, 0.55))
@@ -167,15 +167,6 @@ func _box(size: Vector3, pos: Vector3, mat: Material) -> void:
 	mesh.size = size
 	_add(mesh, mat, pos)
 
-func _torus(inner: float, outer: float, pos: Vector3, mat: Material) -> void:
-	var t := TorusMesh.new()
-	t.inner_radius = inner
-	t.outer_radius = outer
-	t.rings = 24
-	t.ring_segments = 8
-	_add(t, mat, pos)
-
-# fio da rede: uma fita fina entre dois pontos
 func _strand(st: SurfaceTool, a: Vector3, b: Vector3, center: Vector3) -> void:
 	var out := (a + b) / 2.0 - center
 	out.y = 0
@@ -208,7 +199,7 @@ func _pocket_wall(p: Vector2) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var away := Vector2(signf(p.x), signf(p.y) if absf(p.y) > 0.01 else 0.0).angle()
 	var span := PI * 1.3 if absf(p.y) > 0.01 else PI
-	var r := POCKET + 0.005
+	var r := POCKET + 0.001
 	for i in 20:
 		var a0 := away - span / 2 + span * i / 20.0
 		var a1 := away - span / 2 + span * (i + 1) / 20.0
@@ -245,10 +236,10 @@ func _build_body() -> void:
 	var oz := z + RAIL_OUT
 	var ix := x + RAIL_IN
 	var iz := z + RAIL_IN
-	_cut_slab(_rect(-ox, -oz, ox, -iz), h + 0.048, 0.085, mats["wood"], POCKET + 0.006)
-	_cut_slab(_rect(-ox, iz, ox, oz), h + 0.048, 0.085, mats["wood"], POCKET + 0.006)
-	_cut_slab(_rect(-ox, -iz, -ix, iz), h + 0.048, 0.085, mats["wood"], POCKET + 0.006)
-	_cut_slab(_rect(ix, -iz, ox, iz), h + 0.048, 0.085, mats["wood"], POCKET + 0.006)
+	_cut_slab(_rect(-ox, -oz, ox, -iz), h + 0.048, 0.085, mats["wood"], POCKET)
+	_cut_slab(_rect(-ox, iz, ox, oz), h + 0.048, 0.085, mats["wood"], POCKET)
+	_cut_slab(_rect(-ox, -iz, -ix, iz), h + 0.048, 0.085, mats["wood"], POCKET)
+	_cut_slab(_rect(ix, -iz, ox, iz), h + 0.048, 0.085, mats["wood"], POCKET)
 	# saia da mesa (oca, para as redes aparecerem)
 	for s in [-1.0, 1.0]:
 		for e in [-1.0, 1.0]:
@@ -263,10 +254,8 @@ func _build_body() -> void:
 				Vector2(s * ix, e * (z - c + RAIL_IN * 0.8)), Vector2(s * ix, e * (m - RAIL_IN * 0.3))]), h + 0.040, 0.040, mats["cushion"])
 		_slab(PackedVector2Array([Vector2(-x + c, s * z), Vector2(x - c, s * z),
 			Vector2(x - c + RAIL_IN * 0.8, s * iz), Vector2(-x + c - RAIL_IN * 0.8, s * iz)]), h + 0.040, 0.040, mats["cushion"])
-	# cacapas: aro de couro, aro dourado e redinha
+	# cacapas: parede de couro e redinha
 	for p in _pockets():
-		_torus(POCKET - 0.004, POCKET + 0.008, Vector3(p.x, h + 0.048, p.y), mats["leather"])
-		_torus(POCKET + 0.008, POCKET + 0.013, Vector3(p.x, h + 0.049, p.y), mats["brass"])
 		_pocket_wall(p)
 		_net(Vector3(p.x, h - 0.012, p.y))
 	# marcas de madreperola na borda

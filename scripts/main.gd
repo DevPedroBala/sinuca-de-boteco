@@ -308,8 +308,30 @@ func _process(delta: float) -> void:
 		info.text = "POSICIONAR (mesa %s)\nAponte para o chao com o controle direito\nAnalogico direito: girar | esquerdo: altura\nBotao MENU: tamanho e escaneamento\nGatilho direito: confirmar\n%s%s" % [SIZES[size_index][0], message, warn]
 	else:
 		info.text = message
+		_adjust_table(delta)
 		game.update(delta)
 		_play(delta)
+
+# Durante o jogo: analogico direito (para os lados) gira a mesa, esquerdo arrasta.
+# Para frente/tras no direito continua deslizando o taco.
+func _adjust_table(delta: float) -> void:
+	var turn := right.get_vector2("primary")
+	var move := left.get_vector2("primary")
+	var rotating := absf(turn.x) > 0.5 and absf(turn.x) > absf(turn.y)
+	var moving := move.length() > 0.3
+	if not rotating and not moving:
+		return
+	if rotating:
+		table.rotate_y(-turn.x * delta * 1.2)
+	if moving:
+		# frente e lados em relacao para onde voce esta olhando
+		var look := -camera.global_transform.basis.z
+		look.y = 0
+		look = look.normalized()
+		var side := look.cross(Vector3.UP)
+		table.global_position += (side * move.x + look * move.y) * delta * 0.6
+	# a mesa andou: o taco parado nao pode contar como tacada nem empurrar bola
+	had_tip = false
 
 func _place(delta: float, rstick: Vector2, lstick: Vector2) -> void:
 	var from := right.global_position
@@ -392,7 +414,7 @@ func _play(delta: float) -> void:
 
 	# analogico direito desliza o taco na mao (nao mexe com o gatilho apertado)
 	var slide := right.get_vector2("primary").y
-	if absf(slide) > 0.5 and right.get_float("trigger") <= 0.6:
+	if absf(slide) > 0.5 and absf(slide) > absf(right.get_vector2("primary").x) and right.get_float("trigger") <= 0.6:
 		reach = clampf(reach + slide * delta * 0.6, 0.25, 1.35)
 		had_tip = false
 
